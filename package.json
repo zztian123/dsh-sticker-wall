@@ -1,6 +1,6 @@
 {
   "name": "dsh-sticker-wall",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Sticker wall for DeepSeek Harness: save key moments from any AI reply as stickers in folders, and open a sticker to return to its session. 贴纸墙：把会话里的关键内容收藏成贴纸，点开即可回到原会话。",
   "license": "MIT",
   "author": "zztian123",
