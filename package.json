@@ -1,0 +1,58 @@
+{
+  "name": "dsh-sticker-wall",
+  "version": "0.1.0",
+  "description": "Sticker wall for DeepSeek Harness: save key moments from any AI reply as stickers in folders, and open a sticker to return to its session. 贴纸墙：把会话里的关键内容收藏成贴纸，点开即可回到原会话。",
+  "license": "MIT",
+  "author": "zztian123",
+  "homepage": "https://github.com/zztian123/dsh-sticker-wall#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zztian123/dsh-sticker-wall.git"
+  },
+  "bugs": {
+    "url": "https://github.com/zztian123/dsh-sticker-wall/issues"
+  },
+  "type": "module",
+  "engines": {
+    "dsh": ">=0.2.1 <0.3.0"
+  },
+  "keywords": [
+    "deepseek",
+    "harness",
+    "dsh",
+    "dsh-plugin",
+    "stickers",
+    "bookmarks",
+    "sessions"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}

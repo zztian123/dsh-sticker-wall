@@ -1,0 +1,5 @@
+# Sticker wall bundle patch: inserts the Host half into the profile.
+- insert:
+    - id: sticky-notes
+      name: 'dsh-sticker-wall'
+      config: {}
