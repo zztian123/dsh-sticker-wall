@@ -25,4 +25,4 @@ jobs:
         run: |
           node -e "const p=require('./package.json'); const tag=process.env.GITHUB_REF_NAME; if (tag !== 'v' + p.version) { console.error('Tag ' + tag + ' does not match v' + p.version); process.exit(1) }"
       - name: Publish to npm
-        run: npm publish --provenance --access public --loglevel verbose
+        run: npm publish --provenance --access public
