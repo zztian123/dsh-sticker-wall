@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Sticker wall",
-    "description": "Collects the key moments from your conversations as stickers on a wall you open from the left sidebar. Hover an AI reply and choose Save this reply to keep an excerpt, give it a title and a color, and file it in a folder; click a sticker to return to the conversation it came from. Stickers are stored locally in this DSH data directory and are not written to any session log, so they survive new sessions, archiving, and model changes. The wall is part of the Web GUI, and the sidebar entry appears after the bundle is enabled."
+    "description": "Collects the key moments from your conversations as stickers on a wall you open from the left sidebar, and keeps the day’s to-dos in the same place. Hover an AI reply and choose Save this reply to keep an excerpt, give it a title and a color, and file it in a folder; click a sticker to return to the conversation it came from. The To-dos tab groups tasks by day with a quick-add row, checkboxes, inline editing, and a today summary. Stickers and to-dos are stored locally in this DSH data directory, not in any session log, so they survive new sessions, archiving, and model changes. The wall is part of the Web GUI, and the sidebar entry appears after the bundle is enabled."
   }
 }

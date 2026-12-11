@@ -1,15 +1,16 @@
 /**
- * Sticky notes, Host half.
+ * Sticker wall, Host half.
  *
- * A small durable store of user-collected key moments ("stickers") drawn from
- * any Session, plus the JSON endpoints the browser half uses to read and write
- * them. The Session log stays the source of truth for conversation content:
- * this plugin only caches an excerpt the user chose to keep, and each record
- * keeps the owning Session id and message id so the UI can navigate back.
+ * A small durable store of user-collected key moments ("stickers") and daily
+ * to-dos, plus the JSON endpoints the browser half uses to read and write them.
+ * The Session log stays the source of truth for conversation content: this
+ * plugin only caches an excerpt the user chose to keep, and each sticker keeps
+ * the owning Session id and message id so the UI can navigate back.
  *
  * Storage is one JSON document in the local DSH data directory. It is
- * deliberately independent of the Session log: a sticker outlives compaction,
- * archiving, and model changes, and no Session event type is invented.
+ * deliberately independent of the Session log: a sticker or to-do outlives
+ * compaction, archiving, and model changes, and no Session event type is
+ * invented.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -32,6 +33,7 @@ const LIMITS = {
   sessionTitle: 200,
   cwd: 1000,
   id: 120,
+  todoText: 500,
 }
 
 /** Sticker accent palette ids accepted from the browser half. */
@@ -66,10 +68,10 @@ function storeFile() {
 
 /**
  * An empty store.
- * @returns {{ version: number, folders: unknown[], stickers: unknown[] }} the document.
+ * @returns {{ version: number, folders: unknown[], stickers: unknown[], todos: unknown[] }} the document.
  */
 function emptyStore() {
-  return { version: 1, folders: [], stickers: [] }
+  return { version: 2, folders: [], stickers: [], todos: [] }
 }
 
 /**
@@ -142,9 +144,43 @@ function normalizeFolder(value) {
 }
 
 /**
+ * Whether a value is a real calendar date in `YYYY-MM-DD` form.
+ * @param {unknown} value - candidate date key.
+ * @returns {boolean} true for a valid date key.
+ */
+function validDateKey(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const date = new Date(`${value}T00:00:00Z`)
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
+/**
+ * Validate one to-do record read from disk.
+ * @param {unknown} value - candidate record.
+ * @returns {object | null} the normalized record, or null when unusable.
+ */
+function normalizeTodo(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
+  const todoId = id(value.id)
+  const todoText = text(value.text, LIMITS.todoText).trim()
+  if (todoId === '' || todoText === '') return null
+  const done = value.done === true
+  return {
+    id: todoId,
+    text: todoText,
+    note: text(value.note, LIMITS.note).trim(),
+    dueDate: validDateKey(value.dueDate) ? value.dueDate : '',
+    dueTime: /^([01]\d|2[0-3]):[0-5]\d$/.test(value.dueTime) ? value.dueTime : '',
+    done,
+    createdAt: Number.isFinite(value.createdAt) ? value.createdAt : Date.now(),
+    doneAt: done && Number.isFinite(value.doneAt) ? value.doneAt : null,
+  }
+}
+
+/**
  * Validate a complete store document.
  * @param {unknown} value - parsed document.
- * @returns {{ version: number, folders: object[], stickers: object[] }} the normalized document.
+ * @returns {{ version: number, folders: object[], stickers: object[], todos: object[] }} the normalized document.
  */
 function normalizeStore(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return emptyStore()
@@ -164,12 +200,20 @@ function normalizeStore(value) {
     seenStickers.add(sticker.id)
     stickers.push(sticker)
   }
-  return { version: 1, folders, stickers }
+  const todos = []
+  const seenTodos = new Set()
+  for (const candidate of Array.isArray(value.todos) ? value.todos : []) {
+    const todo = normalizeTodo(candidate)
+    if (todo === null || seenTodos.has(todo.id)) continue
+    seenTodos.add(todo.id)
+    todos.push(todo)
+  }
+  return { version: 2, folders, stickers, todos }
 }
 
 /**
  * Read the store document, tolerating a missing, unreadable, or damaged file.
- * @returns {{ version: number, folders: object[], stickers: object[] }} the document.
+ * @returns {{ version: number, folders: object[], stickers: object[], todos: object[] }} the document.
  */
 function loadStore() {
   try {
@@ -422,7 +466,55 @@ async function upsertSticker(ctx, store, body) {
   const stickers = existing === null
     ? [record, ...store.stickers]
     : store.stickers.map((entry) => (entry.id === existing.id ? record : entry))
-  return { state: { version: 1, folders: store.folders, stickers } }
+  return { state: { version: 2, folders: store.folders, stickers, todos: store.todos } }
+}
+
+/**
+ * Create or update one to-do.
+ * @param {object} store - current document.
+ * @param {object} body - request body.
+ * @returns {{ state: object } | { error: string }} the updated document.
+ */
+function upsertTodo(store, body) {
+  const todoText = text(body.text, LIMITS.todoText).trim()
+  if (todoText === '') return { error: 'text is required' }
+  const existingId = id(body.id)
+  const existing = existingId === '' ? null : store.todos.find((entry) => entry.id === existingId) ?? null
+  const record = {
+    id: existing?.id ?? randomUUID(),
+    text: todoText,
+    note: text(body.note, LIMITS.note).trim(),
+    dueDate: validDateKey(body.dueDate) ? body.dueDate : '',
+    dueTime: /^([01]\d|2[0-3]):[0-5]\d$/.test(body.dueTime) ? body.dueTime : '',
+    done: existing?.done === true,
+    createdAt: existing?.createdAt ?? Date.now(),
+    doneAt: existing?.doneAt ?? null,
+  }
+  const todos = existing === null
+    ? [record, ...store.todos]
+    : store.todos.map((entry) => (entry.id === existing.id ? record : entry))
+  return { state: { version: 2, folders: store.folders, stickers: store.stickers, todos } }
+}
+
+/**
+ * Mark one to-do done or open.
+ * @param {object} store - current document.
+ * @param {string} todoId - to-do identity.
+ * @param {boolean} done - requested state.
+ * @returns {object} the updated document.
+ */
+function setTodoDone(store, todoId, done) {
+  const timestamp = Date.now()
+  return {
+    version: 2,
+    folders: store.folders,
+    stickers: store.stickers,
+    todos: store.todos.map((entry) => (
+      entry.id === todoId
+        ? { ...entry, done, doneAt: done ? timestamp : null }
+        : entry
+    )),
+  }
 }
 
 /**
@@ -498,9 +590,10 @@ function registerRoutes(ctx) {
         }
         const current = bundle.read()
         const state = {
-          version: 1,
+          version: 2,
           folders: current.folders,
           stickers: current.stickers.filter((entry) => entry.id !== stickerId),
+          todos: current.todos,
         }
         bundle.commit(state)
         sendJson(response, 200, { state })
@@ -531,7 +624,7 @@ function registerRoutes(ctx) {
         const folders = existing === null
           ? [...current.folders, folder]
           : current.folders.map((entry) => (entry.id === existing.id ? folder : entry))
-        const state = { version: 1, folders, stickers: current.stickers }
+        const state = { version: 2, folders, stickers: current.stickers, todos: current.todos }
         bundle.commit(state)
         sendJson(response, 200, { state })
       },
@@ -552,11 +645,83 @@ function registerRoutes(ctx) {
         }
         const current = bundle.read()
         const state = {
-          version: 1,
+          version: 2,
           folders: current.folders.filter((entry) => entry.id !== folderId),
           stickers: current.stickers.map((entry) => (
             entry.folderId === folderId ? { ...entry, folderId: null, updatedAt: Date.now() } : entry
           )),
+          todos: current.todos,
+        }
+        bundle.commit(state)
+        sendJson(response, 200, { state })
+      },
+    },
+    {
+      path: `${API}/todo`,
+      handler: async (request, response) => {
+        if (request.method !== 'POST') {
+          response.writeHead(405, { allow: 'POST' })
+          response.end()
+          return
+        }
+        const body = await readJsonBody(request)
+        if (body === null) {
+          sendJson(response, 400, { error: 'a JSON body is required' })
+          return
+        }
+        const result = upsertTodo(bundle.read(), body)
+        if ('error' in result) {
+          sendJson(response, 400, result)
+          return
+        }
+        bundle.commit(result.state)
+        sendJson(response, 200, result)
+      },
+    },
+    {
+      path: `${API}/todo/done`,
+      handler: async (request, response) => {
+        if (request.method !== 'POST') {
+          response.writeHead(405, { allow: 'POST' })
+          response.end()
+          return
+        }
+        const body = await readJsonBody(request)
+        const todoId = id(body?.id)
+        if (todoId === '') {
+          sendJson(response, 400, { error: 'id is required' })
+          return
+        }
+        const current = bundle.read()
+        if (!current.todos.some((entry) => entry.id === todoId)) {
+          sendJson(response, 404, { error: 'to-do not found' })
+          return
+        }
+        const state = setTodoDone(current, todoId, body?.done === true)
+        bundle.commit(state)
+        sendJson(response, 200, { state })
+      },
+    },
+    {
+      path: `${API}/todo/delete`,
+      handler: async (request, response) => {
+        if (request.method !== 'POST') {
+          response.writeHead(405, { allow: 'POST' })
+          response.end()
+          return
+        }
+        const body = await readJsonBody(request)
+        const todoId = id(body?.id)
+        if (todoId === '') {
+          sendJson(response, 400, { error: 'id is required' })
+          return
+        }
+        const current = bundle.read()
+        const state = {
+          version: 2,
+          folders: current.folders,
+          stickers: current.stickers,
+          todos: current.todos.filter((entry) => entry.id !== todoId),
         }
         bundle.commit(state)
         sendJson(response, 200, { state })

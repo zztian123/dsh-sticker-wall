@@ -40,8 +40,9 @@ window.__ModuleLoader__.load({
     /** English copy. */
     const en = {
       'panel.title': 'Sticker wall',
-      'panel.hint': 'Keep the key moments from any conversation, then open a sticker to return to it.',
+      'panel.hint': 'Keep key moments from any conversation, and plan the day’s to-dos in the same wall.',
       'wall.search': 'Search titles, excerpts, or sessions',
+      'wall.searchTodos': 'Search to-dos',
       'wall.newFolder': 'New folder',
       'wall.all': 'All',
       'wall.unfiled': 'Unfiled',
@@ -95,6 +96,29 @@ window.__ModuleLoader__.load({
       'color.violet': 'Violet',
       'color.red': 'Coral',
       'color.gray': 'Graphite',
+      'tabs.stickers': 'Stickers',
+      'tabs.todos': 'To-dos',
+      'todo.addPlaceholder': 'Add a to-do, e.g. Send the weekly report',
+      'todo.add': 'Add',
+      'todo.summary': '{open} open today · {done} done',
+      'todo.reminderNote': 'Grouped by date; no system notification is sent.',
+      'todo.group.overdue': 'Overdue',
+      'todo.group.today': 'Today',
+      'todo.group.tomorrow': 'Tomorrow',
+      'todo.group.later': 'Later',
+      'todo.group.unscheduled': 'Unscheduled',
+      'todo.group.done': 'Done',
+      'todo.empty.title': 'Nothing on the list yet',
+      'todo.empty.body': 'Add a to-do above to collect the day’s tasks here.',
+      'todo.dueToday': 'Today',
+      'todo.dueTomorrow': 'Tomorrow',
+      'todo.allDay': 'All day',
+      'todo.open': 'Mark open',
+      'todo.done': 'Mark done',
+      'todo.edit': 'Edit to-do',
+      'todo.save': 'Save',
+      'todo.cancel': 'Cancel',
+      'wall.error.todo': 'Could not save the to-do',
       'time.justNow': 'just now',
       'time.minutes': '{n} min ago',
       'time.hours': '{n} h ago',
@@ -105,8 +129,9 @@ window.__ModuleLoader__.load({
     /** Chinese copy. */
     const zh = {
       'panel.title': '贴纸墙',
-      'panel.hint': '收藏多个会话里的关键点，点开贴纸就能回到那次对话。',
+      'panel.hint': '收藏会话里的关键点，也把当天的待办汇总在这里。',
       'wall.search': '搜索标题、摘录或会话',
+      'wall.searchTodos': '搜索待办',
       'wall.newFolder': '新建文件夹',
       'wall.all': '全部',
       'wall.unfiled': '未分类',
@@ -160,6 +185,29 @@ window.__ModuleLoader__.load({
       'color.violet': '紫藤',
       'color.red': '珊瑚',
       'color.gray': '石墨',
+      'tabs.stickers': '贴纸',
+      'tabs.todos': '待办',
+      'todo.addPlaceholder': '添加待办，例如：提交周报',
+      'todo.add': '添加',
+      'todo.summary': '今天 {open} 项待办 · 已完成 {done}',
+      'todo.reminderNote': '按日期汇总，不会发送系统通知。',
+      'todo.group.overdue': '已逾期',
+      'todo.group.today': '今天',
+      'todo.group.tomorrow': '明天',
+      'todo.group.later': '之后',
+      'todo.group.unscheduled': '未安排',
+      'todo.group.done': '已完成',
+      'todo.empty.title': '今天还没有待办',
+      'todo.empty.body': '在上面添加一项，把今天的任务汇总在这里。',
+      'todo.dueToday': '今天',
+      'todo.dueTomorrow': '明天',
+      'todo.allDay': '全天',
+      'todo.open': '标记未完成',
+      'todo.done': '标记完成',
+      'todo.edit': '编辑待办',
+      'todo.save': '保存',
+      'todo.cancel': '取消',
+      'wall.error.todo': '待办保存失败',
       'time.justNow': '刚刚',
       'time.minutes': '{n} 分钟前',
       'time.hours': '{n} 小时前',
@@ -221,7 +269,7 @@ window.__ModuleLoader__.load({
      * @returns {object} store with an observable snapshot and write helpers.
      */
     function createStore() {
-      let snapshot = { status: 'idle', error: null, folders: [], stickers: [] }
+      let snapshot = { status: 'idle', error: null, folders: [], stickers: [], todos: [] }
       const listeners = new Set()
       let inflight = null
       const emit = () => {
@@ -235,7 +283,8 @@ window.__ModuleLoader__.load({
         const state = payload !== null && typeof payload === 'object' && payload.state ? payload.state : payload
         const folders = Array.isArray(state?.folders) ? state.folders : []
         const stickers = Array.isArray(state?.stickers) ? state.stickers : []
-        publish({ status: 'ready', error: null, folders, stickers })
+        const todos = Array.isArray(state?.todos) ? state.todos : []
+        publish({ status: 'ready', error: null, folders, stickers, todos })
       }
       const refresh = () => {
         if (inflight !== null) return inflight
@@ -520,6 +569,49 @@ window.__ModuleLoader__.load({
       return (entry ?? COLORS[0]).accent
     }
 
+    function pad2(value) {
+      return String(value).padStart(2, '0')
+    }
+
+    /**
+     * Local (not UTC) calendar key for one date, as `YYYY-MM-DD`.
+     * @param {Date} [date] - date to format.
+     * @returns {string} local date key.
+     */
+    function localDateKey(date = new Date()) {
+      return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+    }
+
+    /**
+     * Shift a local date key by whole days.
+     * @param {string} key - `YYYY-MM-DD`.
+     * @param {number} days - day offset.
+     * @returns {string} shifted local date key.
+     */
+    function dateKeyPlusDays(key, days) {
+      const date = new Date(`${key}T00:00:00`)
+      date.setDate(date.getDate() + days)
+      return localDateKey(date)
+    }
+
+    /**
+     * Human due label for one to-do.
+     * @param {object} todo - to-do record.
+     * @param {Function} t - translator.
+     * @param {string} todayKey - today's local date key.
+     * @param {string} tomorrowKey - tomorrow's local date key.
+     * @returns {string} label, or an empty string without a due date.
+     */
+    function todoDueLabel(todo, t, todayKey, tomorrowKey) {
+      if (typeof todo.dueDate !== 'string' || todo.dueDate === '') return ''
+      const day = todo.dueDate === todayKey
+        ? t('todo.dueToday')
+        : todo.dueDate === tomorrowKey
+          ? t('todo.dueTomorrow')
+          : `${Number(todo.dueDate.slice(5, 7))}/${Number(todo.dueDate.slice(8, 10))}`
+      return todo.dueTime === '' ? `${day} · ${t('todo.allDay')}` : `${day} ${todo.dueTime}`
+    }
+
     /** Small note/sticker glyph shared by the sidebar entry and page chrome. */
     function NoteGlyph({ size = 18, strokeWidth = 1.7 }) {
       return h(
@@ -602,6 +694,29 @@ window.__ModuleLoader__.load({
         'svg',
         { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', 'aria-hidden': 'true', focusable: 'false' },
         h('path', { d: 'M6 6l12 12M18 6L6 18' }),
+      )
+    }
+
+    function CheckGlyph({ size = 12 }) {
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true', focusable: 'false' },
+        h('path', { d: 'M4.8 12.6l4.9 4.9L19.2 7' }),
+      )
+    }
+
+    /** Empty-state artwork for the to-do view. */
+    function TodoArt() {
+      return h(
+        'svg',
+        { width: 128, height: 92, viewBox: '0 0 128 92', fill: 'none', 'aria-hidden': 'true', focusable: 'false' },
+        h('rect', { x: 20, y: 12, width: 88, height: 68, rx: 10, fill: 'var(--dsw-alias-bg-layer-1)', stroke: 'var(--dsw-alias-border-l2)', strokeWidth: 1.4 }),
+        h('path', { d: 'M32 12v68', stroke: 'var(--dsw-static-amber-500, #f59e0b)', strokeWidth: 4, strokeLinecap: 'round' }),
+        h('circle', { cx: 48, cy: 32, r: 6, stroke: 'var(--dsw-static-green-500, #22c55e)', strokeWidth: 1.8 }),
+        h('path', { d: 'M45 32.2l2.2 2.2 4-4.4', stroke: 'var(--dsw-static-green-500, #22c55e)', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+        h('path', { d: 'M62 32h30M62 50h22M62 68h26', stroke: 'var(--dsw-alias-label-secondary)', strokeWidth: 1.8, strokeLinecap: 'round', opacity: '.55' }),
+        h('circle', { cx: 48, cy: 50, r: 6, stroke: 'var(--dsw-alias-border-l3, #c9ced6)', strokeWidth: 1.8 }),
+        h('circle', { cx: 48, cy: 68, r: 6, stroke: 'var(--dsw-alias-border-l3, #c9ced6)', strokeWidth: 1.8 }),
       )
     }
 
@@ -720,6 +835,13 @@ window.__ModuleLoader__.load({
         const [confirmId, setConfirmId] = useState(null)
         const [notice, setNotice] = useState(null)
         const [refreshing, setRefreshing] = useState(false)
+        const [view, setView] = useState('stickers')
+        const [todoText, setTodoText] = useState('')
+        const [todoDate, setTodoDate] = useState(localDateKey())
+        const [todoTime, setTodoTime] = useState('')
+        const [editingTodo, setEditingTodo] = useState(null)
+        const [showDone, setShowDone] = useState(false)
+        const [todoBusy, setTodoBusy] = useState(false)
 
         useEffect(() => {
           void store.refresh()
@@ -774,6 +896,100 @@ window.__ModuleLoader__.load({
             return fields.some((value) => typeof value === 'string' && value.toLowerCase().includes(needle))
           })
         }, [stickers, activeFolder, query])
+
+        const todos = state.todos
+        const todayKey = localDateKey()
+        const tomorrowKey = dateKeyPlusDays(todayKey, 1)
+        const todoGroups = useMemo(() => {
+          const needle = query.trim().toLowerCase()
+          const groups = { overdue: [], today: [], tomorrow: [], later: [], unscheduled: [], done: [] }
+          for (const todo of todos) {
+            if (needle !== '') {
+              const haystack = [todo.text, todo.note]
+                .filter((value) => typeof value === 'string')
+                .join(' ')
+                .toLowerCase()
+              if (!haystack.includes(needle)) continue
+            }
+            if (todo.done) groups.done.push(todo)
+            else if (todo.dueDate === '') groups.unscheduled.push(todo)
+            else if (todo.dueDate < todayKey) groups.overdue.push(todo)
+            else if (todo.dueDate === todayKey) groups.today.push(todo)
+            else if (todo.dueDate === tomorrowKey) groups.tomorrow.push(todo)
+            else groups.later.push(todo)
+          }
+          const dueOrder = (left, right) => (left.dueDate === right.dueDate
+            ? (left.dueTime || '99:99').localeCompare(right.dueTime || '99:99')
+            : left.dueDate.localeCompare(right.dueDate))
+          for (const key of ['overdue', 'today', 'tomorrow', 'later', 'unscheduled']) {
+            groups[key].sort((left, right) => dueOrder(left, right) || left.createdAt - right.createdAt)
+          }
+          groups.done.sort((left, right) => (right.doneAt ?? 0) - (left.doneAt ?? 0))
+          return groups
+        }, [todos, query, todayKey, tomorrowKey])
+        const openToday = todoGroups.overdue.length + todoGroups.today.length
+        const doneToday = todos.filter((todo) => (
+          todo.done && Number.isFinite(todo.doneAt) && localDateKey(new Date(todo.doneAt)) === todayKey
+        )).length
+
+        const addTodo = async (event) => {
+          event.preventDefault()
+          const value = todoText.trim()
+          if (value === '' || todoBusy) return
+          setTodoBusy(true)
+          try {
+            await store.mutate('todo', { text: value, dueDate: todoDate, dueTime: todoTime })
+            setTodoText('')
+          } catch {
+            setNotice(t('wall.error.todo'))
+          } finally {
+            setTodoBusy(false)
+          }
+        }
+
+        const toggleTodo = async (todo) => {
+          try {
+            await store.mutate('todo/done', { id: todo.id, done: !todo.done })
+          } catch {
+            setNotice(t('wall.error.todo'))
+          }
+        }
+
+        const removeTodo = async (todo) => {
+          try {
+            await store.mutate('todo/delete', { id: todo.id })
+            if (editingTodo !== null && editingTodo.id === todo.id) setEditingTodo(null)
+          } catch {
+            setNotice(t('wall.error.todo'))
+          }
+        }
+
+        const beginEditTodo = (todo) => setEditingTodo({
+          id: todo.id,
+          text: todo.text,
+          date: todo.dueDate,
+          time: todo.dueTime,
+          note: typeof todo.note === 'string' ? todo.note : '',
+        })
+
+        const saveEditTodo = async (event) => {
+          event.preventDefault()
+          if (editingTodo === null) return
+          const value = editingTodo.text.trim()
+          if (value === '') return
+          try {
+            await store.mutate('todo', {
+              id: editingTodo.id,
+              text: value,
+              dueDate: editingTodo.date,
+              dueTime: editingTodo.time,
+              note: editingTodo.note,
+            })
+            setEditingTodo(null)
+          } catch {
+            setNotice(t('wall.error.todo'))
+          }
+        }
 
         const openSession = (sticker) => {
           const workspace = ctx.get('uiWorkspace')
@@ -964,6 +1180,255 @@ window.__ModuleLoader__.load({
             : t('wall.empty.title')
         const emptyBody = query.trim() !== '' || activeFolder !== 'all' ? '' : t('wall.empty.body')
 
+        const tab = (id, label, count) => h(
+          'button',
+          {
+            type: 'button',
+            className: 'sn-tab',
+            role: 'tab',
+            'data-active': view === id ? 'true' : 'false',
+            'aria-selected': view === id ? 'true' : 'false',
+            onClick: () => setView(id),
+          },
+          label,
+          count > 0 ? h('span', { className: 'sn-tab-count' }, String(count)) : null,
+        )
+
+        const todoRow = (todo) => {
+          const overdue = !todo.done && todo.dueDate !== '' && todo.dueDate < todayKey
+          const due = todoDueLabel(todo, t, todayKey, tomorrowKey)
+          if (editingTodo !== null && editingTodo.id === todo.id) {
+            return h(
+              'form',
+              {
+                key: todo.id,
+                className: 'sn-todo-edit',
+                onSubmit: (event) => {
+                  void saveEditTodo(event)
+                },
+              },
+              h('input', {
+                className: 'sn-input',
+                value: editingTodo.text,
+                'aria-label': t('todo.edit'),
+                onChange: (event) => setEditingTodo({ ...editingTodo, text: event.target.value }),
+              }),
+              h('input', {
+                type: 'date',
+                className: 'sn-input sn-todo-date',
+                value: editingTodo.date,
+                onChange: (event) => setEditingTodo({ ...editingTodo, date: event.target.value }),
+              }),
+              h('input', {
+                type: 'time',
+                className: 'sn-input sn-todo-time',
+                value: editingTodo.time,
+                onChange: (event) => setEditingTodo({ ...editingTodo, time: event.target.value }),
+              }),
+              h('button', { type: 'submit', className: 'sn-mini' }, t('todo.save')),
+              h('button', { type: 'button', className: 'sn-mini', onClick: () => setEditingTodo(null) }, t('todo.cancel')),
+            )
+          }
+          return h(
+            'div',
+            {
+              key: todo.id,
+              className: 'sn-todo',
+              'data-done': todo.done ? 'true' : 'false',
+              'data-overdue': overdue ? 'true' : 'false',
+            },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'sn-check',
+                role: 'checkbox',
+                'aria-checked': todo.done ? 'true' : 'false',
+                'aria-label': todo.done ? t('todo.open') : t('todo.done'),
+                onClick: () => {
+                  void toggleTodo(todo)
+                },
+              },
+              todo.done ? h(CheckGlyph) : null,
+            ),
+            h(
+              'div',
+              { className: 'sn-todo-main' },
+              h('span', { className: 'sn-todo-text' }, todo.text),
+              due === '' ? null : h('span', { className: 'sn-todo-due', 'data-overdue': overdue ? 'true' : 'false' }, due),
+            ),
+            h(
+              'div',
+              { className: 'sn-todo-tools' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'sn-icon-btn',
+                  title: t('todo.edit'),
+                  'aria-label': t('todo.edit'),
+                  onClick: () => beginEditTodo(todo),
+                },
+                h(PencilGlyph),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'sn-icon-btn sn-icon-btn-danger',
+                  title: t('wall.delete'),
+                  'aria-label': t('wall.delete'),
+                  onClick: () => {
+                    void removeTodo(todo)
+                  },
+                },
+                h(TrashGlyph),
+              ),
+            ),
+          )
+        }
+
+        const todoGroup = (key, title, tone) => {
+          const list = todoGroups[key]
+          if (list.length === 0) return null
+          return h(
+            'section',
+            { key, className: 'sn-todo-group' },
+            h(
+              'h3',
+              { className: 'sn-todo-group-head', 'data-tone': tone },
+              title,
+              h('span', { className: 'sn-chip-count' }, String(list.length)),
+            ),
+            ...list.map((todo) => todoRow(todo)),
+          )
+        }
+
+        const todoGroupTotal = todoGroups.overdue.length + todoGroups.today.length
+          + todoGroups.tomorrow.length + todoGroups.later.length
+          + todoGroups.unscheduled.length + todoGroups.done.length
+
+        const stickerContent = h(
+          'div',
+          { className: 'sn-sticker-view' },
+          state.status === 'error'
+            ? h(
+              'div',
+              { className: 'sn-banner', role: 'alert' },
+              h('span', null, t('wall.error.title')),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'sn-mini',
+                  disabled: refreshing,
+                  onClick: () => {
+                    void retry()
+                  },
+                },
+                t('wall.error.retry'),
+              ),
+            )
+            : null,
+          h(
+            'nav',
+            { className: 'sn-chips', 'aria-label': t('dialog.folder') },
+            chip('all', t('wall.all'), stickers.length),
+            chip('unfiled', t('wall.unfiled'), counts.unfiled),
+            ...folders.map((folder) => chip(folder.id, folder.name, counts.byFolder[folder.id] ?? 0, folder)),
+          ),
+          (state.status === 'loading' || state.status === 'idle') && stickers.length === 0
+            ? h('div', { className: 'sn-skeleton', 'aria-hidden': 'true' }, ...Array.from({ length: 4 }, (_, index) => h('div', { key: index, className: 'sn-skeleton-card' })))
+            : visible.length === 0
+              ? h(
+                'div',
+                { className: 'sn-empty' },
+                h(EmptyArt),
+                h('h2', { className: 'sn-empty-title' }, emptyTitle),
+                emptyBody === '' ? null : h('p', { className: 'sn-empty-body' }, emptyBody),
+              )
+              : h('div', { className: 'sn-grid' }, visible.map((sticker) => card(sticker))),
+          stickers.length === 0 ? null : h('p', { className: 'sn-total' }, t('wall.total', { n: visible.length })),
+        )
+
+        const todoContent = h(
+          'div',
+          { className: 'sn-todo-view' },
+          h(
+            'form',
+            {
+              className: 'sn-todo-add',
+              onSubmit: (event) => {
+                void addTodo(event)
+              },
+            },
+            h('input', {
+              className: 'sn-input sn-todo-input',
+              value: todoText,
+              placeholder: t('todo.addPlaceholder'),
+              'aria-label': t('todo.addPlaceholder'),
+              onChange: (event) => setTodoText(event.target.value),
+            }),
+            h('input', {
+              type: 'date',
+              className: 'sn-input sn-todo-date',
+              value: todoDate,
+              'aria-label': t('todo.dueToday'),
+              onChange: (event) => setTodoDate(event.target.value),
+            }),
+            h('input', {
+              type: 'time',
+              className: 'sn-input sn-todo-time',
+              value: todoTime,
+              'aria-label': t('todo.allDay'),
+              onChange: (event) => setTodoTime(event.target.value),
+            }),
+            h(
+              'button',
+              { type: 'submit', className: 'sn-btn sn-btn-primary', disabled: todoBusy || todoText.trim() === '' },
+              t('todo.add'),
+            ),
+          ),
+          h(
+            'div',
+            { className: 'sn-todo-summary' },
+            h('span', null, t('todo.summary', { open: openToday, done: doneToday })),
+            h('span', { className: 'sn-todo-note' }, t('todo.reminderNote')),
+          ),
+          todoGroup('overdue', t('todo.group.overdue'), 'overdue'),
+          todoGroup('today', t('todo.group.today')),
+          todoGroup('tomorrow', t('todo.group.tomorrow')),
+          todoGroup('later', t('todo.group.later')),
+          todoGroup('unscheduled', t('todo.group.unscheduled')),
+          todoGroups.done.length === 0
+            ? null
+            : h(
+              'section',
+              { className: 'sn-todo-group sn-todo-done' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'sn-todo-group-head sn-link',
+                  onClick: () => setShowDone((value) => !value),
+                },
+                `${t('todo.group.done')} (${todoGroups.done.length})`,
+              ),
+              showDone ? todoGroups.done.map((todo) => todoRow(todo)) : null,
+            ),
+          todos.length === 0
+            ? h(
+              'div',
+              { className: 'sn-empty' },
+              h(TodoArt),
+              h('h2', { className: 'sn-empty-title' }, t('todo.empty.title')),
+              h('p', { className: 'sn-empty-body' }, t('todo.empty.body')),
+            )
+            : todoGroupTotal === 0
+              ? h('p', { className: 'sn-empty-body' }, t('wall.empty.search'))
+              : null,
+        )
+
         return h(
           'div',
           { className: 'sn-page' },
@@ -993,61 +1458,32 @@ window.__ModuleLoader__.load({
                       type: 'search',
                       className: 'sn-search-input',
                       value: query,
-                      placeholder: t('wall.search'),
-                      'aria-label': t('wall.search'),
+                      placeholder: view === 'todos' ? t('wall.searchTodos') : t('wall.search'),
+                      'aria-label': view === 'todos' ? t('wall.searchTodos') : t('wall.search'),
                       onChange: (event) => setQuery(event.target.value),
                     }),
                   ),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'sn-btn',
-                      onClick: () => dialog.openFolder(null),
-                    },
-                    h(PlusGlyph),
-                    t('wall.newFolder'),
-                  ),
+                  view === 'todos'
+                    ? null
+                    : h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'sn-btn',
+                        onClick: () => dialog.openFolder(null),
+                      },
+                      h(PlusGlyph),
+                      t('wall.newFolder'),
+                    ),
                 ),
               ),
-              state.status === 'error'
-                ? h(
-                  'div',
-                  { className: 'sn-banner', role: 'alert' },
-                  h('span', null, t('wall.error.title')),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'sn-mini',
-                      disabled: refreshing,
-                      onClick: () => {
-                        void retry()
-                      },
-                    },
-                    t('wall.error.retry'),
-                  ),
-                )
-                : null,
               h(
-                'nav',
-                { className: 'sn-chips', 'aria-label': t('dialog.folder') },
-                chip('all', t('wall.all'), stickers.length),
-                chip('unfiled', t('wall.unfiled'), counts.unfiled),
-                ...folders.map((folder) => chip(folder.id, folder.name, counts.byFolder[folder.id] ?? 0, folder)),
+                'div',
+                { className: 'sn-tabs', role: 'tablist', 'aria-label': t('panel.title') },
+                tab('stickers', t('tabs.stickers'), stickers.length),
+                tab('todos', t('tabs.todos'), openToday),
               ),
-              (state.status === 'loading' || state.status === 'idle') && stickers.length === 0
-                ? h('div', { className: 'sn-skeleton', 'aria-hidden': 'true' }, ...Array.from({ length: 4 }, (_, index) => h('div', { key: index, className: 'sn-skeleton-card' })))
-                : visible.length === 0
-                  ? h(
-                    'div',
-                    { className: 'sn-empty' },
-                    h(EmptyArt),
-                    h('h2', { className: 'sn-empty-title' }, emptyTitle),
-                    emptyBody === '' ? null : h('p', { className: 'sn-empty-body' }, emptyBody),
-                  )
-                  : h('div', { className: 'sn-grid' }, visible.map((sticker) => card(sticker))),
-              stickers.length === 0 ? null : h('p', { className: 'sn-total' }, t('wall.total', { n: visible.length })),
+              view === 'todos' ? todoContent : stickerContent,
             ),
           ),
           notice === null
@@ -1416,6 +1852,39 @@ window.__ModuleLoader__.load({
 .sn-skeleton-card { height: 150px; border-radius: 14px; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l1); animation: sn-pulse 1.4s ease-in-out infinite; }
 @keyframes sn-pulse { 0%, 100% { opacity: .55; } 50% { opacity: .95; } }
 .sn-toast { position: fixed; left: 50%; bottom: 32px; z-index: 80; max-width: 80vw; padding: 9px 14px; border-radius: 10px; background: var(--dsw-alias-bg-overlay); border: 1px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-primary); box-shadow: 0 10px 28px rgba(0, 0, 0, .22); font-size: 13px; transform: translateX(-50%); }
+.sn-tabs { display: flex; gap: 2px; margin: 2px 0 20px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.sn-tab { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 8px 10px 9px; border: none; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; cursor: pointer; }
+.sn-tab:hover { color: var(--dsw-alias-label-primary); }
+.sn-tab[data-active='true'] { color: var(--dsw-alias-label-primary); border-bottom-color: var(--dsw-alias-label-primary); font-weight: 500; }
+.sn-tab-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 18px; text-align: center; }
+.sn-todo-view { display: flex; flex-direction: column; gap: 20px; padding-bottom: 24px; }
+.sn-todo-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sn-todo-input { flex: 1 1 240px; }
+.sn-todo-date { width: 142px; }
+.sn-todo-time { width: 104px; }
+.sn-todo-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: -8px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.sn-todo-note { opacity: .8; }
+.sn-todo-group { display: flex; flex-direction: column; gap: 2px; }
+.sn-todo-group-head { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font: inherit; font-size: 12px; font-weight: 500; color: var(--dsw-alias-label-secondary); text-align: left; }
+.sn-todo-group-head[data-tone='overdue'] { color: var(--dsw-alias-state-error-primary); }
+.sn-todo { display: flex; align-items: flex-start; gap: 10px; padding: 8px; border: 1px solid transparent; border-radius: 10px; }
+.sn-todo:hover, .sn-todo:focus-within { background: var(--dsw-alias-bg-layer-1); border-color: var(--dsw-alias-border-l1); }
+.sn-check { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 18px; height: 18px; margin-top: 1px; padding: 0; border: 1.5px solid var(--dsw-alias-border-l3, #cfd3d8); border-radius: 50%; background: transparent; color: #fff; cursor: pointer; transition: background .12s ease, border-color .12s ease; }
+.sn-check:hover { border-color: var(--dsw-alias-state-success-primary); }
+.sn-todo[data-done='true'] .sn-check { border-color: var(--dsw-alias-state-success-primary); background: var(--dsw-alias-state-success-primary); }
+.sn-todo-main { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 3px; }
+.sn-todo-text { font-size: 13.5px; line-height: 1.55; color: var(--dsw-alias-label-primary); word-break: break-word; }
+.sn-todo[data-done='true'] .sn-todo-text { color: var(--dsw-alias-label-secondary); text-decoration: line-through; }
+.sn-todo-due { font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
+.sn-todo-due[data-overdue='true'] { color: var(--dsw-alias-state-error-primary); }
+.sn-todo-tools { display: flex; flex: none; gap: 2px; opacity: 0; transition: opacity .14s ease; }
+.sn-todo:hover .sn-todo-tools, .sn-todo:focus-within .sn-todo-tools { opacity: 1; }
+@media (hover: none) { .sn-todo-tools { opacity: 1; } }
+.sn-todo-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
+.sn-todo-edit .sn-input { flex: 1 1 200px; }
+.sn-todo-done .sn-todo-group-head { margin-bottom: 4px; }
+.sn-link { border: none; background: transparent; padding: 0; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; cursor: pointer; }
+.sn-link:hover { color: var(--dsw-alias-label-primary); }
 .sn-pin { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: none; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
 .sn-pin:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); color: var(--dsw-alias-label-primary); }
 .sn-pin[data-pinned='true'] { color: var(--dsw-static-amber-500, #f59e0b); }
